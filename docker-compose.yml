@@ -1,0 +1,92 @@
+name: tg-image-bot
+
+# Репозитории клонируются рядом:
+#   /opt/tg-image-bot/infra   <- этот репозиторий
+#   /opt/tg-image-bot/bot     <- репозиторий бота (собирается отсюда)
+#
+# Наружу (в VPN) смотрят только RabbitMQ (5672, 15672) и S3 (8333),
+# они нужны воркеру на ПК. Postgres доступен только внутри сети compose.
+
+services:
+  postgres:
+    image: postgres:16
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB}
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+    volumes:
+      - pg_data:/var/lib/postgresql/data
+      - ./postgres/init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+
+  rabbitmq:
+    image: rabbitmq:4-management
+    restart: unless-stopped
+    hostname: rabbitmq
+    environment:
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_ADMIN_USER}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_ADMIN_PASSWORD}
+    volumes:
+      - rabbit_data:/var/lib/rabbitmq
+      - ./rabbitmq/90-custom.conf:/etc/rabbitmq/conf.d/90-custom.conf:ro
+    ports:
+      - "${VPN_BIND_IP}:5672:5672"
+      - "${VPN_BIND_IP}:15672:15672"
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 10s
+      timeout: 10s
+      retries: 30
+
+  seaweedfs:
+    # S3-совместимое хранилище картинок (замена MinIO, который больше не развивается).
+    # Для продакшена зафиксируй конкретный тег вместо latest.
+    image: chrislusf/seaweedfs:latest
+    restart: unless-stopped
+    entrypoint: ["/bin/sh", "/s3-entrypoint.sh"]
+    environment:
+      S3_ACCESS_KEY: ${S3_ACCESS_KEY}
+      S3_SECRET_KEY: ${S3_SECRET_KEY}
+    volumes:
+      - s3_data:/data
+      - ./seaweedfs/s3-entrypoint.sh:/s3-entrypoint.sh:ro
+    ports:
+      - "${VPN_BIND_IP}:8333:8333"
+
+  bot:
+    build: ../bot
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+      seaweedfs:
+        condition: service_started
+    environment:
+      BOT_TOKEN: ${BOT_TOKEN}
+      ADMIN_IDS: ${ADMIN_IDS}
+      DATABASE_URL: postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}
+      AMQP_URL: amqp://${RABBITMQ_BOT_USER}:${RABBITMQ_BOT_PASSWORD}@rabbitmq:5672/
+      S3_ENDPOINT: http://seaweedfs:8333
+      S3_PUBLIC_ENDPOINT: ${S3_PUBLIC_ENDPOINT}
+      S3_ACCESS_KEY: ${S3_ACCESS_KEY}
+      S3_SECRET_KEY: ${S3_SECRET_KEY}
+      S3_BUCKET: ${S3_BUCKET}
+      WORKER_OFFLINE_AFTER_SEC: ${WORKER_OFFLINE_AFTER_SEC:-45}
+      MAX_ACTIVE_PER_USER: ${MAX_ACTIVE_PER_USER:-1}
+      GEN_WIDTH: ${GEN_WIDTH:-1024}
+      GEN_HEIGHT: ${GEN_HEIGHT:-1024}
+      GEN_STEPS: ${GEN_STEPS:-}
+      GEN_CFG: ${GEN_CFG:-}
+      GEN_NEGATIVE: ${GEN_NEGATIVE:-}
+
+volumes:
+  pg_data:
+  rabbit_data:
+  s3_data:
