@@ -1,11 +1,11 @@
 name: tg-image-bot
 
-# Репозитории клонируются рядом:
-#   /opt/tg-image-bot/infra   <- этот репозиторий
-#   /opt/tg-image-bot/bot     <- репозиторий бота (собирается отсюда)
+# Repos are cloned side by side, and the bot folder MUST be named "bot":
+#   /opt/tg/infra   <- this repo
+#   /opt/tg/bot     <- bot repo (built from here)
 #
-# Наружу (в VPN) смотрят только RabbitMQ (5672, 15672) и S3 (8333),
-# они нужны воркеру на ПК. Postgres доступен только внутри сети compose.
+# Only RabbitMQ (5672, 15672) and S3 (8333) are published, on VPN_BIND_IP:
+# the worker PC needs them. Postgres is reachable only inside the compose network.
 
 services:
   postgres:
@@ -44,8 +44,8 @@ services:
       retries: 30
 
   seaweedfs:
-    # S3-совместимое хранилище картинок (замена MinIO, который больше не развивается).
-    # Для продакшена зафиксируй конкретный тег вместо latest.
+    # S3-compatible image storage (replaces MinIO, which is no longer maintained).
+    # For production, pin a specific tag instead of latest.
     image: chrislusf/seaweedfs:latest
     restart: unless-stopped
     entrypoint: ["/bin/sh", "/s3-entrypoint.sh"]

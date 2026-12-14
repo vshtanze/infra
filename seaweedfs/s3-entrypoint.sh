@@ -1,5 +1,5 @@
 #!/bin/sh
-# Генерирует конфиг S3-доступа из переменных окружения и запускает SeaweedFS.
+# Renders the S3 access config from environment variables and starts SeaweedFS.
 set -eu
 
 mkdir -p /etc/seaweedfs

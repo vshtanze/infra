@@ -1,5 +1,5 @@
--- Выполняется один раз при первом старте пустого Postgres.
--- Пишет в эти таблицы только бот (единственный писатель), панель — только читает.
+-- Runs once, on the first start of an empty Postgres.
+-- Only the bot writes to these tables (single writer); the panel only reads.
 
 CREATE TABLE IF NOT EXISTS users (
     id            BIGINT PRIMARY KEY,              -- Telegram user id
@@ -37,7 +37,7 @@ CREATE INDEX IF NOT EXISTS tasks_state_idx      ON tasks (state);
 CREATE INDEX IF NOT EXISTS tasks_created_at_idx ON tasks (created_at);
 CREATE INDEX IF NOT EXISTS tasks_user_id_idx    ON tasks (user_id);
 
--- Промпты, отклонённые цензурой на входе (для ручного разбора в панели)
+-- Prompts rejected by the input filter (for manual review in the panel)
 CREATE TABLE IF NOT EXISTS prompt_rejections (
     id          BIGSERIAL PRIMARY KEY,
     user_id     BIGINT      NOT NULL,
@@ -47,7 +47,7 @@ CREATE TABLE IF NOT EXISTS prompt_rejections (
 );
 CREATE INDEX IF NOT EXISTS prompt_rejections_created_at_idx ON prompt_rejections (created_at);
 
--- Последний heartbeat каждого воркера
+-- Latest heartbeat of each worker
 CREATE TABLE IF NOT EXISTS worker_status (
     worker_id     TEXT PRIMARY KEY,
     last_seen     TIMESTAMPTZ NOT NULL,

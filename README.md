@@ -1,63 +1,74 @@
-# infra — серверная часть (Proxmox)
+# infra — server side (Proxmox)
 
-Один LXC-контейнер с Docker, в нём один `docker compose`:
+One LXC container with Docker, running one `docker compose`:
 
-| Сервис     | Что делает                               | Доступ                     |
-|------------|------------------------------------------|----------------------------|
-| postgres   | Задачи, пользователи, статус воркера     | только внутри compose      |
-| rabbitmq   | Очередь задач и результатов              | VPN: 5672, UI 15672        |
-| seaweedfs  | S3-хранилище картинок (bucket `gen`)     | VPN: 8333                  |
-| bot        | Telegram-бот (собирается из `../bot`)    | исходящие в Telegram       |
+| Service    | Purpose                                  | Access                          |
+|------------|------------------------------------------|---------------------------------|
+| postgres   | Tasks, users, worker status              | inside compose only             |
+| rabbitmq   | Task and result queues                   | `VPN_BIND_IP`: 5672, UI 15672   |
+| seaweedfs  | S3 image storage (bucket `gen`)          | `VPN_BIND_IP`: 8333             |
+| bot        | Telegram bot (built from `../bot`)       | outbound to Telegram            |
 
-## 1. LXC на Proxmox
+## 1. LXC on Proxmox
 
-- Debian 12, 2 vCPU, 2–4 GB RAM, диск 30+ GB (картинки занимают место).
-- Options → Features: включить `nesting` и `keyctl` (нужно для Docker).
-- Внутри: установить Docker и плагин compose (`curl -fsSL https://get.docker.com | sh`).
+- Debian 12 standard, 2 vCPU, 4 GB RAM, 40 GB disk.
+- Options -> Features: enable `nesting` and `keyctl`.
+- Install Docker and git: `apt update && apt install -y curl git && curl -fsSL https://get.docker.com | sh`
 
-## 2. VPN до ПК с видеокартой
-
-Проще всего Tailscale: поставить в LXC и на ПК, войти одним аккаунтом.
-Для Tailscale в LXC нужен `/dev/net/tun`, на хосте Proxmox в `/etc/pve/lxc/<id>.conf`:
+If `docker run hello-world` fails with
+`open sysctl net.ipv4.ip_unprivileged_port_start: permission denied`,
+add these two lines on the Proxmox host to `/etc/pve/lxc/<id>.conf` and restart the container:
 
 ```
-lxc.cgroup2.devices.allow: c 10:200 rwm
-lxc.mount.entry: /dev/net/tun dev/net/tun none bind,create=file
+lxc.apparmor.profile: unconfined
+lxc.mount.entry: /dev/null sys/module/apparmor/parameters/enabled none bind 0 0
 ```
 
-Tailscale-IP контейнера (`tailscale ip -4`) пиши в `VPN_BIND_IP` и `S3_PUBLIC_ENDPOINT`.
-
-> Если при загрузке Docker стартует раньше VPN, привязка к IP упадёт и контейнеры
-> не поднимутся. В этом случае либо добавь зависимость docker.service от tailscaled,
-> либо поставь `VPN_BIND_IP=0.0.0.0` и закрой порты 5672/15672/8333 файрволом
-> для всех, кроме интерфейса `tailscale0`.
-
-## 3. Запуск
+## 2. Start
 
 ```bash
-mkdir -p /opt/tg-image-bot && cd /opt/tg-image-bot
-git clone <repo-infra> infra
-git clone <repo-bot> bot
+mkdir -p /opt/tg && cd /opt/tg
+git clone https://<user>@github.com/<user>/infra.git infra
+git clone https://<user>@github.com/<user>/bot.git bot      # folder name must be "bot"
 
 cd infra
-cp .env.example .env && nano .env          # пароли, BOT_TOKEN, VPN IP
+cp .env.example .env && nano .env     # IP (hostname -I), passwords, BOT_TOKEN, ADMIN_IDS
 
-docker compose up -d postgres rabbitmq seaweedfs
-bash scripts/rabbit-users.sh                 # пользователи bot и worker
-docker compose up -d --build bot
-docker compose logs -f bot
+BUILDX_BAKE_ENTITLEMENTS_FS=0 docker compose up -d --build
+bash scripts/rabbit-users.sh          # creates RabbitMQ users "bot" and "worker"
+docker compose restart bot
+docker compose ps
+docker compose logs --tail 50 bot
 ```
 
-Обновление бота: `cd ../bot && git pull && cd ../infra && docker compose up -d --build bot`.
+`BUILDX_BAKE_ENTITLEMENTS_FS=0` is needed because compose builds the bot from the
+neighbouring folder `../bot`, and newer buildx asks for permission to read it.
 
-## Проверки
+Update the bot:
 
-- RabbitMQ UI: `http://<VPN_BIND_IP>:15672` (логин admin из `.env`).
-- После старта бота в RabbitMQ появятся очереди `gen.tasks`, `gen.results`, `gen.status`,
+```bash
+cd /opt/tg/bot && git pull
+cd /opt/tg/infra && BUILDX_BAKE_ENTITLEMENTS_FS=0 docker compose up -d --build bot
+```
+
+## 3. VPN (later)
+
+For now everything runs inside the home LAN: `VPN_BIND_IP` is the container's LAN IP.
+To reach the server from outside, set up Tailscale/WireGuard and put the VPN IP into
+`VPN_BIND_IP` and `S3_PUBLIC_ENDPOINT`.
+
+> If Docker starts before the VPN at boot, binding to the VPN IP fails and containers won't start.
+> Either make docker.service depend on the VPN service, or set `VPN_BIND_IP=0.0.0.0`
+> and firewall ports 5672/15672/8333 for everything except the VPN interface.
+
+## Checks
+
+- RabbitMQ UI: `http://<VPN_BIND_IP>:15672` (admin login from `.env`).
+- Once the bot is up, RabbitMQ has queues `gen.tasks`, `gen.results`, `gen.status`,
   `gen.heartbeat`, `gen.tasks.dlq`.
-- Postgres: `docker compose exec postgres psql -U genbot genbot -c 'select state, count(*) from tasks group by 1'`.
+- Postgres: `docker compose exec postgres psql -U genbot genbot -c 'select state, count(*) from tasks group by 1'`
 
-## Бэкап
+## Backup
 
 ```bash
 docker compose exec -T postgres pg_dump -U genbot genbot | gzip > backup_$(date +%F).sql.gz
