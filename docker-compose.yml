@@ -3,9 +3,10 @@ name: tg-image-bot
 # Repos are cloned side by side, and the bot folder MUST be named "bot":
 #   /opt/tg/infra   <- this repo
 #   /opt/tg/bot     <- bot repo (built from here)
+#   /opt/tg/panel   <- admin panel repo (built from here)
 #
-# Only RabbitMQ (5672, 15672) and S3 (8333) are published, on VPN_BIND_IP:
-# the worker PC needs them. Postgres is reachable only inside the compose network.
+# Published on VPN_BIND_IP: RabbitMQ (5672, 15672) and S3 (8333) for the worker PC,
+# and the admin panel (8080). Postgres is reachable only inside the compose network.
 
 services:
   postgres:
@@ -86,7 +87,34 @@ services:
       GEN_CFG: ${GEN_CFG:-}
       GEN_NEGATIVE: ${GEN_NEGATIVE:-}
 
+  panel:
+    # Read-only admin panel (Symfony). Login: admin / PANEL_PASSWORD.
+    build: ../panel
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    environment:
+      APP_ENV: prod
+      APP_SECRET: ${PANEL_APP_SECRET:-panel-secret-change-me}
+      PANEL_PASSWORD: ${PANEL_PASSWORD:-}  # empty = nobody can log in
+      DATABASE_URL: postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}
+      RABBITMQ_API_URL: http://rabbitmq:15672
+      RABBITMQ_API_USER: ${RABBITMQ_ADMIN_USER}
+      RABBITMQ_API_PASSWORD: ${RABBITMQ_ADMIN_PASSWORD}
+      S3_ENDPOINT: http://seaweedfs:8333
+      S3_ACCESS_KEY: ${S3_ACCESS_KEY}
+      S3_SECRET_KEY: ${S3_SECRET_KEY}
+      S3_BUCKET: ${S3_BUCKET}
+    volumes:
+      - panel_thumbs:/var/www/html/var/thumbs
+    ports:
+      - "${VPN_BIND_IP}:8080:80"
+
 volumes:
   pg_data:
   rabbit_data:
   s3_data:
+  panel_thumbs:

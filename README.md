@@ -8,6 +8,7 @@ One LXC container with Docker, running one `docker compose`:
 | rabbitmq   | Task and result queues                   | `VPN_BIND_IP`: 5672, UI 15672   |
 | seaweedfs  | S3 image storage (bucket `gen`)          | `VPN_BIND_IP`: 8333             |
 | bot        | Telegram bot (built from `../bot`)       | outbound to Telegram            |
+| panel      | Admin panel (built from `../panel`)      | `VPN_BIND_IP`: 8080             |
 
 ## 1. LXC on Proxmox
 
@@ -30,9 +31,10 @@ lxc.mount.entry: /dev/null sys/module/apparmor/parameters/enabled none bind 0 0
 mkdir -p /opt/tg && cd /opt/tg
 git clone https://<user>@github.com/<user>/infra.git infra
 git clone https://<user>@github.com/<user>/bot.git bot      # folder name must be "bot"
+git clone https://<user>@github.com/<user>/panel.git panel  # folder name must be "panel"
 
 cd infra
-cp .env.example .env && nano .env     # IP (hostname -I), passwords, BOT_TOKEN, ADMIN_IDS
+cp .env.example .env && nano .env     # IP (hostname -I), passwords, BOT_TOKEN, ADMIN_IDS, PANEL_PASSWORD
 
 BUILDX_BAKE_ENTITLEMENTS_FS=0 docker compose up -d --build
 bash scripts/rabbit-users.sh          # creates RabbitMQ users "bot" and "worker"
@@ -41,8 +43,8 @@ docker compose ps
 docker compose logs --tail 50 bot
 ```
 
-`BUILDX_BAKE_ENTITLEMENTS_FS=0` is needed because compose builds the bot from the
-neighbouring folder `../bot`, and newer buildx asks for permission to read it.
+`BUILDX_BAKE_ENTITLEMENTS_FS=0` is needed because compose builds the bot and the panel from the
+neighbouring folders `../bot` and `../panel`, and newer buildx asks for permission to read them.
 
 Update the bot:
 
@@ -50,6 +52,15 @@ Update the bot:
 cd /opt/tg/bot && git pull
 cd /opt/tg/infra && BUILDX_BAKE_ENTITLEMENTS_FS=0 docker compose up -d --build bot
 ```
+
+Update the panel:
+
+```bash
+cd /opt/tg/panel && git pull
+cd /opt/tg/infra && BUILDX_BAKE_ENTITLEMENTS_FS=0 docker compose up -d --build panel
+```
+
+Admin panel: `http://<VPN_BIND_IP>:8080`, login `admin` / `PANEL_PASSWORD`.
 
 ## 3. VPN (later)
 
@@ -63,6 +74,7 @@ To reach the server from outside, set up Tailscale/WireGuard and put the VPN IP 
 
 ## Checks
 
+- Admin panel: `http://<VPN_BIND_IP>:8080`.
 - RabbitMQ UI: `http://<VPN_BIND_IP>:15672` (admin login from `.env`).
 - Once the bot is up, RabbitMQ has queues `gen.tasks`, `gen.results`, `gen.status`,
   `gen.heartbeat`, `gen.tasks.dlq`.
